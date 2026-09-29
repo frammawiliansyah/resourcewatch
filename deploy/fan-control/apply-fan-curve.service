@@ -1,6 +1,8 @@
 [Unit]
 Description=Apply the saved ASUS fan mode and keep the custom curve enforced
-After=tlp.service
+# No After=tlp.service: tlp is After=multi-user.target, and multi-user.target is
+# implicitly After= everything it Wants, so that forms an ordering cycle and systemd
+# deletes this job at boot. The guard loop re-applies after any TLP profile write anyway.
 
 [Service]
 Type=simple
