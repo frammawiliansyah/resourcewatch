@@ -16,6 +16,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/snapshot", get(rest::snapshot))
         .route("/fans", get(rest::fans))
         .route("/fans/mode", post(rest::set_fan_mode))
+        .route("/processes/kill", post(rest::kill_process))
         .route("/history", get(rest::history));
 
     let static_dir = &state.config.frontend.static_dir;

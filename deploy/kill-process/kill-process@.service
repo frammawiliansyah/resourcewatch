@@ -1,0 +1,6 @@
+[Unit]
+Description=Kill stuck process %i (must be owned by the desktop user)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kill-stuck-process.sh %i

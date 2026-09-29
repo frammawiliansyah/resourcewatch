@@ -78,9 +78,19 @@ export interface ProcessEntry {
   mem_bytes: number
 }
 
+export interface StuckProcessEntry {
+  pid: number
+  name: string
+  cpu_pct: number
+  mem_bytes: number
+  reason: string
+  stuck_secs: number
+}
+
 export interface ProcessesInfo {
   top_cpu: ProcessEntry[]
   top_mem: ProcessEntry[]
+  stuck: StuckProcessEntry[]
 }
 
 export type FanMode = 'auto' | '50' | '75' | '100'

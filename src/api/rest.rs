@@ -1,6 +1,7 @@
 use crate::db;
 use crate::error::AppError;
 use crate::metrics::fans;
+use crate::metrics::processes;
 use crate::state::AppState;
 use axum::Json;
 use axum::extract::{ConnectInfo, Query, State};
@@ -84,6 +85,37 @@ pub async fn set_fan_mode(
     Ok(Json(
         serde_json::to_value(fans::report()).unwrap_or(Value::Null),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KillProcessBody {
+    pub pid: u32,
+}
+
+/// Same localhost-only gate as fan control: this ultimately runs a
+/// root-owned systemd unit, so it must never be reachable through the
+/// public tunnel.
+pub async fn kill_process(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<KillProcessBody>,
+) -> Result<Json<Value>, AppError> {
+    if !is_local_request(peer, &headers) {
+        return Err(AppError::forbidden(
+            "killing processes is only available from localhost",
+        ));
+    }
+    if body.pid <= 1 {
+        return Err(AppError::bad_request("refusing to kill pid 0 or 1"));
+    }
+
+    let pid = body.pid;
+    tokio::task::spawn_blocking(move || processes::kill(pid))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(AppError::internal)?;
+
+    Ok(Json(json!({ "pid": pid, "status": "killed" })))
 }
 
 pub async fn snapshot(State(state): State<AppState>) -> Json<Value> {

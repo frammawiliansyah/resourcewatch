@@ -37,6 +37,7 @@ pub struct Collector {
     gpu: gpu::GpuMonitor,
     fans: fans::FanMonitor,
     battery: battery::BatteryMonitor,
+    stuck_processes: processes::StuckTracker,
     last_tick: Instant,
 }
 
@@ -50,6 +51,7 @@ impl Collector {
             gpu: gpu::GpuMonitor::new(),
             fans: fans::FanMonitor::new(),
             battery: battery::BatteryMonitor::new(),
+            stuck_processes: processes::StuckTracker::new(),
             last_tick: Instant::now(),
         }
     }
@@ -80,7 +82,7 @@ impl Collector {
             disk_io: diskio::collect(&self.disks, elapsed_secs),
             battery: self.battery.collect(),
             fans: self.fans.collect(),
-            processes: processes::collect(&self.sys),
+            processes: processes::collect(&self.sys, &mut self.stuck_processes),
         }
     }
 }

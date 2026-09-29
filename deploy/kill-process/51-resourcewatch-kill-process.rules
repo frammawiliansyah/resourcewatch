@@ -1,0 +1,12 @@
+// Lets ResourceWatch's service user kill a single process by PID without
+// root: only "start" of a numeric kill-process@ instance is allowed,
+// nothing else. The kill-stuck-process.sh helper itself re-checks that the
+// target pid is owned by the desktop user and isn't a critical daemon.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        subject.user === "resourcewatch" &&
+        action.lookup("verb") === "start" &&
+        /^kill-process@[0-9]+\.service$/.test(action.lookup("unit"))) {
+        return polkit.Result.YES;
+    }
+});
