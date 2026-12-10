@@ -9,10 +9,15 @@ mod state;
 use config::Config;
 use state::AppState;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 
-#[tokio::main]
+/// Sampling interval while no dashboard is connected.
+const IDLE_INTERVAL: Duration = Duration::from_secs(5);
+
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -41,32 +46,45 @@ async fn main() {
         history_rx,
     );
 
-    let poll_interval_ms = config.polling.poll_interval_ms.max(100);
-    let history_every_n_ticks =
-        (config.polling.history_interval_secs * 1000 / poll_interval_ms).max(1);
+    let live_interval = Duration::from_millis(config.polling.poll_interval_ms.max(100));
+    let history_interval = Duration::from_secs(config.polling.history_interval_secs);
+    let viewers = Arc::new(AtomicUsize::new(0));
 
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_millis(poll_interval_ms));
-        let mut tick_count: u64 = 0;
-        loop {
-            interval.tick().await;
-            let snapshot = collector.tick();
-            tick_count += 1;
+    let collector_viewers = viewers.clone();
+    let collector_thread = std::thread::Builder::new()
+        .name("collector".into())
+        .spawn(move || {
+            let mut last_history = Instant::now();
+            loop {
+                // A new viewer unparks the thread, so it never waits out an idle interval.
+                std::thread::park_timeout(if collector_viewers.load(Ordering::Relaxed) > 0 {
+                    live_interval
+                } else {
+                    IDLE_INTERVAL.max(live_interval)
+                });
+                let snapshot = collector.tick();
 
-            if tick_count.is_multiple_of(history_every_n_ticks) {
-                let _ = history_tx.try_send(snapshot.clone());
+                // Half a live tick of slack so timer jitter doesn't skip a slot.
+                if last_history.elapsed() + live_interval / 2 >= history_interval {
+                    last_history = Instant::now();
+                    let _ = history_tx.try_send(snapshot.clone());
+                }
+
+                if latest_tx.send(snapshot).is_err() {
+                    break;
+                }
             }
-
-            if latest_tx.send(snapshot).is_err() {
-                break;
-            }
-        }
-    });
+        })
+        .expect("failed to start collector thread")
+        .thread()
+        .clone();
 
     let state = AppState {
         config: std::sync::Arc::new(config.clone()),
         latest: latest_rx,
         start_time: Instant::now(),
+        viewers,
+        collector: collector_thread,
     };
 
     let app = api::build_router(state);

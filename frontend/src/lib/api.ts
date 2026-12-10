@@ -1,4 +1,4 @@
-import type { FanMode, FanReport, HistoryResponse, MetricKey, RangeKey, Snapshot } from './types'
+import type { FanMode, FanReport, Snapshot } from './types'
 
 export async function fetchSnapshot(): Promise<Snapshot> {
   const res = await fetch('/api/snapshot')
@@ -37,18 +37,16 @@ export async function killProcess(pid: number): Promise<void> {
   }
 }
 
-export async function fetchHistory(
-  metric: MetricKey,
-  range: RangeKey,
-  extra?: Record<string, string>,
-): Promise<HistoryResponse> {
-  const params = new URLSearchParams({ metric, range, ...extra })
-  const res = await fetch(`/api/history?${params.toString()}`)
+export async function controlService(action: 'start' | 'stop'): Promise<void> {
+  const res = await fetch('/api/service', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(body.error ?? `GET /api/history failed: ${res.status}`)
+    throw new Error(body.error ?? `POST /api/service failed: ${res.status}`)
   }
-  return res.json()
 }
 
 export function wsUrl(path: string): string {

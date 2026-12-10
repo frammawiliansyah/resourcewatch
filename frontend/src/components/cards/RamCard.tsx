@@ -21,7 +21,9 @@ export function RamCard({ snapshot, history }: { snapshot: Snapshot; history: Sn
           {formatBytes(used_bytes)} / {formatBytes(total_bytes)}
         </span>
         {swap_total_bytes > 0 && (
-          <span>swap {formatBytes(swap_used_bytes)}</span>
+          <span>
+            swap {formatBytes(swap_used_bytes)} / {formatBytes(swap_total_bytes)}
+          </span>
         )}
       </div>
     </Card>

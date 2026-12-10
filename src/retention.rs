@@ -14,7 +14,7 @@ pub fn spawn_writer(
     cleanup_interval_secs: u64,
     mut rx: mpsc::Receiver<Snapshot>,
 ) {
-    tokio::task::spawn_blocking(move || {
+    std::thread::spawn(move || {
         let mut conn = match db::open(&db_path) {
             Ok(conn) => conn,
             Err(e) => {

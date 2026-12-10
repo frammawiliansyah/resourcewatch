@@ -64,13 +64,6 @@ export interface DiskIoInfo {
   write_bytes_per_sec: number
 }
 
-export interface BatteryInfo {
-  available: boolean
-  pct: number | null
-  status: string | null
-  time_to_empty_secs: number | null
-}
-
 export interface ProcessEntry {
   pid: number
   name: string
@@ -129,7 +122,22 @@ export interface FanReport {
   curves: FanCurve[]
 }
 
+export interface ContainerInfo {
+  name: string
+  cpu_pct: number
+  mem_bytes: number
+}
+
+export interface ServiceInfo {
+  label: string
+  unit: string
+  running: boolean
+  mem_bytes: number
+}
+
 export interface Snapshot {
+  containers: ContainerInfo[]
+  service: ServiceInfo | null
   ts: number
   cpu: CpuInfo
   ram: RamInfo
@@ -138,7 +146,6 @@ export interface Snapshot {
   storage: StorageInfo
   network: NetworkInfo
   disk_io: DiskIoInfo
-  battery: BatteryInfo
   processes: ProcessesInfo
   fans: FanInfo
 }
@@ -151,15 +158,8 @@ export type MetricKey =
   | 'diskio'
   | 'storage'
   | 'temperature'
-  | 'battery'
 
 export type RangeKey = '15m' | '1h' | '6h' | '24h' | '3d'
-
-export interface HistoryResponse {
-  metric: string
-  range: string
-  points: Record<string, number | string | boolean | number[] | null>[]
-}
 
 export interface RuntimeConfig {
   poll_interval_ms: number

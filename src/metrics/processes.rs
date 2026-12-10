@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 use sysinfo::ProcessStatus;
@@ -56,20 +57,93 @@ impl StuckTracker {
     }
 }
 
+/// Interpreters whose own name says nothing about what is running.
+const INTERPRETERS: &[&str] = &["node", "python", "python3", "bun", "deno", "ruby", "java"];
+/// File and folder names too common to identify a program.
+const VAGUE: &[&str] = &[
+    "index", "main", "server", "cli", "app", "worker", "__main__", "dist", "build", "bin", "src",
+    "lib", ".bin",
+];
+
+/// "node openclaw" instead of "MainThread", "python delegate-mcp" instead of
+/// "python". Only script paths and `-m` modules are taken from the command
+/// line, so other arguments (which may hold secrets) are never shown.
+pub fn display_name(p: &sysinfo::Process) -> String {
+    let args: Vec<String> = p
+        .cmd()
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    describe(&p.name().to_string_lossy(), &args)
+}
+
+fn describe(name: &str, args: &[String]) -> String {
+    let program = args
+        .first()
+        .and_then(|a| Path::new(a).file_name()?.to_str())
+        .unwrap_or_default();
+    if !INTERPRETERS.iter().any(|i| program.starts_with(i)) {
+        return name.to_string();
+    }
+    let mut rest = args.iter().skip(1);
+    while let Some(arg) = rest.next() {
+        if arg == "-m"
+            && let Some(module) = rest.next()
+        {
+            return format!("{program} {module}");
+        }
+        if arg == "-c" || arg == "-e" {
+            break;
+        }
+        let looks_like_script = !arg.starts_with('-')
+            && !arg.contains(['=', '@', ' '])
+            && !arg.contains("://")
+            && (arg.contains('/')
+                || [".js", ".mjs", ".py", ".rb", ".jar"]
+                    .iter()
+                    .any(|ext| arg.ends_with(ext)));
+        if looks_like_script {
+            return format!("{program} {}", script_label(Path::new(arg)));
+        }
+    }
+    program.to_string()
+}
+
+/// The file name, or for something like `openclaw/dist/index.js` the nearest
+/// folder that actually names the program.
+fn script_label(path: &Path) -> String {
+    let file = path
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or_default();
+    let stem = path.file_stem().and_then(|f| f.to_str()).unwrap_or(file);
+    if !VAGUE.contains(&stem) {
+        return file.to_string();
+    }
+    path.ancestors()
+        .skip(1)
+        .filter_map(|a| a.file_name()?.to_str())
+        .find(|part| !VAGUE.contains(part) && !part.starts_with('.'))
+        .unwrap_or(file)
+        .to_string()
+}
+
 pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesInfo {
     let mut entries: Vec<ProcessEntry> = sys
         .processes()
         .values()
         .map(|p| ProcessEntry {
             pid: p.pid().as_u32(),
-            name: p.name().to_string_lossy().to_string(),
+            name: display_name(p),
             cpu_pct: p.cpu_usage(),
             mem_bytes: p.memory(),
         })
         .collect();
 
     let live_pids: HashSet<u32> = sys.processes().keys().map(|p| p.as_u32()).collect();
-    tracker.high_cpu_since.retain(|pid, _| live_pids.contains(pid));
+    tracker
+        .high_cpu_since
+        .retain(|pid, _| live_pids.contains(pid));
 
     let now = Instant::now();
     let mut stuck = Vec::new();
@@ -83,7 +157,7 @@ pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesIn
             if secs >= STUCK_CPU_DURATION_SECS {
                 stuck.push(StuckProcessEntry {
                     pid,
-                    name: p.name().to_string_lossy().to_string(),
+                    name: display_name(p),
                     cpu_pct: cpu,
                     mem_bytes: p.memory(),
                     reason: format!("{cpu:.0}% CPU sustained for {secs}s"),
@@ -100,7 +174,7 @@ pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesIn
             if run_secs >= STUCK_IO_DURATION_SECS {
                 stuck.push(StuckProcessEntry {
                     pid,
-                    name: p.name().to_string_lossy().to_string(),
+                    name: display_name(p),
                     cpu_pct: cpu,
                     mem_bytes: p.memory(),
                     reason: "stuck in uninterruptible I/O wait".to_string(),
@@ -141,5 +215,51 @@ pub fn kill(pid: u32) -> Result<(), String> {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe;
+
+    fn run(name: &str, cmd: &str) -> String {
+        let args: Vec<String> = cmd.split(' ').map(String::from).collect();
+        describe(name, &args)
+    }
+
+    #[test]
+    fn names_the_script_behind_an_interpreter() {
+        assert_eq!(
+            run(
+                "MainThread",
+                "/usr/bin/node --max-old-space-size=1 /usr/lib/node_modules/openclaw/dist/index.js gateway"
+            ),
+            "node openclaw"
+        );
+        assert_eq!(
+            run("python", "/x/.venv/bin/python server.py"),
+            "python server.py"
+        );
+        assert_eq!(
+            run("python", "/v/bin/python /l/delegate-mcp/server.py"),
+            "python delegate-mcp"
+        );
+        assert_eq!(
+            run("python3", "python3 -m http.server"),
+            "python3 http.server"
+        );
+        assert_eq!(
+            run("chrome", "/opt/google/chrome --type=renderer"),
+            "chrome"
+        );
+    }
+
+    #[test]
+    fn never_shows_other_arguments() {
+        assert_eq!(
+            run("node", "node --token abc123 --db postgres://u:p@h/db"),
+            "node"
+        );
+        assert_eq!(run("python", "python -c secret/value"), "python");
     }
 }

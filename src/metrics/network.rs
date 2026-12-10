@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InterfaceInfo {
@@ -14,6 +15,24 @@ pub struct NetworkInfo {
     pub interfaces: Vec<InterfaceInfo>,
 }
 
+/// Container plumbing: its traffic is either local or already counted on the
+/// physical interface it leaves through.
+fn is_container_iface(name: &str) -> bool {
+    name == "lo"
+        || ["veth", "br-", "docker"]
+            .iter()
+            .any(|p| name.starts_with(p))
+}
+
+/// Hardware NICs have a `device` link in sysfs; tunnels such as WireGuard
+/// don't. Without sysfs (macOS) every interface counts.
+fn is_physical(name: &str) -> bool {
+    let sysfs = Path::new("/sys/class/net");
+    !sysfs.exists() || sysfs.join(name).join("device").exists()
+}
+
+/// The totals cover physical interfaces only, so VPN traffic isn't counted twice.
+///
 /// `networks` must already have been refreshed for this tick; `received()`/
 /// `transmitted()` report bytes since the previous refresh, so we divide by
 /// the actually-elapsed time to get an accurate rate even if the tick loop
@@ -25,12 +44,14 @@ pub fn collect(networks: &sysinfo::Networks, elapsed_secs: f64) -> NetworkInfo {
     let interfaces = networks
         .list()
         .iter()
-        .filter(|(name, _)| *name != "lo")
+        .filter(|(name, _)| !is_container_iface(name))
         .map(|(name, data)| {
             let rx = (data.received() as f64 / elapsed_secs) as u64;
             let tx = (data.transmitted() as f64 / elapsed_secs) as u64;
-            total_rx += rx;
-            total_tx += tx;
+            if is_physical(name) {
+                total_rx += rx;
+                total_tx += tx;
+            }
             InterfaceInfo {
                 name: name.clone(),
                 rx_bytes_per_sec: rx,

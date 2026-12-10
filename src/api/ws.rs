@@ -2,9 +2,16 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::IntoResponse;
+use std::sync::atomic::Ordering;
 
 pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state))
+    ws.on_upgrade(move |socket| async move {
+        let viewers = state.viewers.clone();
+        viewers.fetch_add(1, Ordering::Relaxed);
+        state.collector.unpark();
+        handle_socket(socket, state).await;
+        viewers.fetch_sub(1, Ordering::Relaxed);
+    })
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {

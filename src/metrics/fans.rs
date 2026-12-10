@@ -247,6 +247,7 @@ pub fn set_mode(mode: &str) -> Result<(), String> {
 /// Caches the resolved `fanN_input` paths so each tick is just a handful of
 /// small reads instead of a full `/sys/class/hwmon` walk.
 pub struct FanMonitor {
+    dirs: Vec<(String, PathBuf)>,
     fans: Vec<FanSource>,
 }
 
@@ -260,7 +261,7 @@ impl FanMonitor {
             let labels: Vec<&str> = fans.iter().map(|f| f.label.as_str()).collect();
             tracing::info!("fan monitoring enabled for: {}", labels.join(", "));
         }
-        Self { fans }
+        Self { dirs, fans }
     }
 
     pub fn collect(&self) -> FanInfo {
@@ -281,12 +282,10 @@ impl FanMonitor {
 
         // Re-read control mode each tick: it's two tiny sysfs reads and it
         // means switching power profile shows up without a restart.
-        let dirs = hwmon_dirs();
-
         FanInfo {
             available: !fans.is_empty(),
             fans,
-            control_mode: control_mode(&dirs),
+            control_mode: control_mode(&self.dirs),
             platform_profile: platform_profile(),
             mode: fan_mode(),
         }

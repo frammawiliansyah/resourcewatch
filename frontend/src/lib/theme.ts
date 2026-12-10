@@ -28,11 +28,3 @@ export function levelForTemp(celsius: number | null | undefined): ThresholdLevel
   if (celsius >= 70) return 'warn'
   return 'good'
 }
-
-/** Battery thresholds are inverted from usage bars: red <15%, amber <30%. */
-export function levelForBattery(pct: number | null | undefined): ThresholdLevel {
-  if (pct === null || pct === undefined || Number.isNaN(pct)) return 'good'
-  if (pct < 15) return 'bad'
-  if (pct < 30) return 'warn'
-  return 'good'
-}

@@ -4,8 +4,8 @@
 
 **Real-time system resource monitoring with a single-binary web dashboard.**
 
-Rust + Axum backend streaming live CPU, RAM, GPU, disk, network, temperature and
-battery metrics over WebSocket to a React dashboard, with persistent history in
+Rust + Axum backend streaming live CPU, RAM, GPU, disk, network and temperature
+metrics over WebSocket to a React dashboard, with persistent history in
 SQLite and zero external services.
 
 [![CI](https://github.com/frammawiliansyah/resourcewatch/actions/workflows/ci.yml/badge.svg)](https://github.com/frammawiliansyah/resourcewatch/actions/workflows/ci.yml)
@@ -25,7 +25,7 @@ writes history to a local SQLite file.
 - **No dependencies to operate**: no Prometheus, no Grafana, no Docker required.
 - **One port, one process**: the release binary serves the REST API, the
   WebSocket stream, and the compiled frontend together.
-- **Degrades gracefully**: missing GPU, sensors, or battery are reported as
+- **Degrades gracefully**: missing GPU or sensors are reported as
   unavailable rather than crashing the service.
 - **Honest resource usage**: an idle collector tick is cheap enough to run
   continuously on a laptop or a small VPS.
@@ -42,7 +42,6 @@ writes history to a local SQLite file.
 | **Disk I/O** | Read/write throughput per second |
 | **Network** | Per-interface RX/TX throughput |
 | **Fans** | Fan RPM per sensor, control mode, firmware fan curve, and optional Auto/50%/75%/100% fan modes on ASUS laptops |
-| **Battery** | Charge percentage and charging status |
 | **Processes** | Top processes by CPU and memory |
 | **History** | SQLite-backed range queries with configurable retention |
 
@@ -178,7 +177,7 @@ unit and launchd agent use:
 
 | Parameter | Required | Description |
 |---|---|---|
-| `metric` | yes | `cpu`, `ram`, `gpu`, `network`, `diskio`, `storage`, `temperature`, `battery` |
+| `metric` | yes | `cpu`, `ram`, `gpu`, `network`, `diskio`, `storage`, `temperature` |
 | `range` | no | `15m`, `1h`, `6h`, `24h`, `3d` (default `1h`) |
 | `from` / `to` | no | Explicit Unix millisecond bounds; overrides `range` |
 | `mount` | no | Filter `storage` to a specific mount point |
@@ -430,10 +429,10 @@ set `Environment=RW_PORT=10001` in the unit file and restart.
 </details>
 
 <details>
-<summary><b>History charts are empty</b></summary>
+<summary><b>The history API returns no points</b></summary>
 
 Snapshots are only written every `history_interval_secs` (default 10s), so a
-freshly started instance has nothing to plot yet. Data older than
+freshly started instance has nothing to return yet. Data older than
 `retention_days` is deleted permanently.
 </details>
 
@@ -448,3 +447,39 @@ a new metric.
 ## License
 
 [MIT](LICENSE) © Framma Wiliansyah
+
+## Password for remote access
+
+Without a password, anyone who can reach the port (your LAN, or the internet if you publish it through a tunnel) can see the dashboard. To require one for everything except `localhost`:
+
+```bash
+sudo install -d /etc/resourcewatch
+echo "RW_REMOTE_PASSWORD=$(openssl rand -base64 18)" | sudo install -m 600 /dev/stdin /etc/resourcewatch/remote.env
+sudo systemctl restart resourcewatch
+```
+
+The browser asks once; any user name works.
+
+## Docker containers
+
+On Linux with Docker's systemd cgroup driver, a table shows CPU and RAM per container. Names need the helper from `deploy/gpu-clients`; without it you see short ids.
+
+## Start/Stop card for a user service
+
+Show a button that starts and stops one systemd user service, such as a local LLM server (works from `localhost` only):
+
+```bash
+sudo ./deploy/user-service/install.sh "$USER" my-llm.service "Local LLM"
+sudo systemctl restart resourcewatch
+```
+
+## MCP server
+
+`mcp/` is a small [Model Context Protocol](https://modelcontextprotocol.io) server that lets an AI client read reports, snapshots, history and fan status from a running ResourceWatch.
+
+```bash
+cd mcp && npm ci
+claude mcp add --scope user resourcewatch -- node "$PWD/server.js"
+```
+
+It connects to `http://localhost:10001` by default. Set `RESOURCEWATCH_URL` if yours listens elsewhere (the installer's default port is 8090).

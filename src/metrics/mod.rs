@@ -1,4 +1,4 @@
-pub mod battery;
+pub mod containers;
 pub mod cpu;
 pub mod diskio;
 pub mod fans;
@@ -7,12 +7,15 @@ pub mod intel_gpu;
 pub mod network;
 pub mod processes;
 pub mod ram;
+pub mod service;
 pub mod storage;
 pub mod temperature;
 
 use serde::Serialize;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use sysinfo::{Components, Disks, Networks, System};
+use sysinfo::{
+    Components, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
@@ -24,9 +27,10 @@ pub struct Snapshot {
     pub storage: storage::StorageInfo,
     pub network: network::NetworkInfo,
     pub disk_io: diskio::DiskIoInfo,
-    pub battery: battery::BatteryInfo,
     pub fans: fans::FanInfo,
     pub processes: processes::ProcessesInfo,
+    pub containers: Vec<containers::ContainerInfo>,
+    pub service: Option<service::ServiceInfo>,
 }
 
 pub struct Collector {
@@ -36,22 +40,24 @@ pub struct Collector {
     components: Components,
     gpu: gpu::GpuMonitor,
     fans: fans::FanMonitor,
-    battery: battery::BatteryMonitor,
     stuck_processes: processes::StuckTracker,
+    containers: containers::ContainerMonitor,
+    service: service::ServiceMonitor,
     last_tick: Instant,
 }
 
 impl Collector {
     pub fn new() -> Self {
         Self {
-            sys: System::new_all(),
+            sys: System::new(),
             disks: Disks::new_with_refreshed_list(),
             networks: Networks::new_with_refreshed_list(),
             components: Components::new_with_refreshed_list(),
             gpu: gpu::GpuMonitor::new(),
             fans: fans::FanMonitor::new(),
-            battery: battery::BatteryMonitor::new(),
             stuck_processes: processes::StuckTracker::new(),
+            containers: containers::ContainerMonitor::default(),
+            service: service::ServiceMonitor::new(),
             last_tick: Instant::now(),
         }
     }
@@ -60,7 +66,19 @@ impl Collector {
         let elapsed_secs = self.last_tick.elapsed().as_secs_f64();
         self.last_tick = Instant::now();
 
-        self.sys.refresh_all();
+        // Only what the snapshot uses. Threads are skipped: listing them as
+        // processes is expensive and fills the top lists with duplicates.
+        self.sys.refresh_cpu_usage();
+        self.sys.refresh_memory();
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_cmd(UpdateKind::OnlyIfNotSet)
+                .without_tasks(),
+        );
         self.disks.refresh(false);
         self.networks.refresh(false);
         self.components.refresh(false);
@@ -80,9 +98,10 @@ impl Collector {
             storage: storage::collect(&self.disks),
             network: network::collect(&self.networks, elapsed_secs),
             disk_io: diskio::collect(&self.disks, elapsed_secs),
-            battery: self.battery.collect(),
             fans: self.fans.collect(),
             processes: processes::collect(&self.sys, &mut self.stuck_processes),
+            containers: self.containers.collect(elapsed_secs),
+            service: self.service.collect(),
         }
     }
 }

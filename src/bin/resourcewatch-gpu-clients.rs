@@ -1,4 +1,4 @@
-//! Root-side reader for Intel iGPU per-process usage.
+//! Root-side reader for Intel iGPU per-process usage and Docker container names.
 //!
 //! Per-client DRM usage lives in `/proc/<pid>/fdinfo`, which the kernel only
 //! lets the owning user or a CAP_SYS_PTRACE holder read. This helper runs as a
@@ -13,7 +13,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const INTERVAL: Duration = Duration::from_secs(2);
+/// Looking for new DRM clients means walking every fd of every process, so it
+/// only happens every this many intervals.
+const DISCOVER_EVERY: u32 = 5;
 const DRM_DEVICE_DIR: &str = "/dev/dri";
+const DOCKER_CONTAINERS_DIR: &str = "/var/lib/docker/containers";
 const INTEL_DRIVERS: &[&str] = &["i915"];
 /// These hold other processes' DRM fds (logind hands the display device to
 /// Xorg), so a client is only credited to them when nobody else holds it.
@@ -97,12 +101,17 @@ fn parse_fdinfo(text: &str) -> Option<Fdinfo> {
     })
 }
 
-/// DRM clients keyed by device + client id, since one client can be reachable
-/// through several fds and processes.
-fn scan() -> HashMap<String, Client> {
-    let mut clients: HashMap<String, Client> = HashMap::new();
+/// An open fd on a DRM device.
+struct DrmFd {
+    pid: u32,
+    name: String,
+    fdinfo: PathBuf,
+}
+
+fn discover() -> Vec<DrmFd> {
+    let mut found = Vec::new();
     let Ok(entries) = fs::read_dir("/proc") else {
-        return clients;
+        return found;
     };
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -120,25 +129,37 @@ fn scan() -> HashMap<String, Client> {
             if !fs::read_link(fd.path()).is_ok_and(|target| target.starts_with(DRM_DEVICE_DIR)) {
                 continue;
             }
-            let fdinfo_path = entry.path().join("fdinfo").join(fd.file_name());
-            let Some(info) = fs::read_to_string(&fdinfo_path)
-                .ok()
-                .as_deref()
-                .and_then(parse_fdinfo)
-            else {
-                continue;
-            };
-            let name = name.get_or_insert_with(|| comm(pid));
-            let client = clients.entry(info.key).or_insert(Client {
-                render_ns: 0,
-                mem_bytes: 0,
-                holders: Vec::new(),
+            found.push(DrmFd {
+                pid,
+                name: name.get_or_insert_with(|| comm(pid)).clone(),
+                fdinfo: entry.path().join("fdinfo").join(fd.file_name()),
             });
-            client.render_ns = client.render_ns.max(info.render_ns);
-            client.mem_bytes = client.mem_bytes.max(info.mem_bytes);
-            if !client.holders.iter().any(|(p, _)| *p == pid) {
-                client.holders.push((pid, name.clone()));
-            }
+        }
+    }
+    found
+}
+
+/// DRM clients keyed by device + client id, since one client can be reachable
+/// through several fds and processes.
+fn scan(fds: &[DrmFd]) -> HashMap<String, Client> {
+    let mut clients: HashMap<String, Client> = HashMap::new();
+    for fd in fds {
+        let Some(info) = fs::read_to_string(&fd.fdinfo)
+            .ok()
+            .as_deref()
+            .and_then(parse_fdinfo)
+        else {
+            continue;
+        };
+        let client = clients.entry(info.key).or_insert(Client {
+            render_ns: 0,
+            mem_bytes: 0,
+            holders: Vec::new(),
+        });
+        client.render_ns = client.render_ns.max(info.render_ns);
+        client.mem_bytes = client.mem_bytes.max(info.mem_bytes);
+        if !client.holders.iter().any(|(p, _)| *p == fd.pid) {
+            client.holders.push((fd.pid, fd.name.clone()));
         }
     }
     clients
@@ -161,17 +182,53 @@ fn write_report(path: &Path, report: &Report) -> std::io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// Container id to name. Docker's config files also hold environment
+/// variables, so only the name is ever copied out.
+fn container_names() -> HashMap<String, String> {
+    let Ok(entries) = fs::read_dir(DOCKER_CONTAINERS_DIR) else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let config = fs::read(e.path().join("config.v2.json")).ok()?;
+            let config: serde_json::Value = serde_json::from_slice(&config).ok()?;
+            let name = config["Name"].as_str()?.trim_start_matches('/').to_string();
+            Some((e.file_name().into_string().ok()?, name))
+        })
+        .collect()
+}
+
+fn write_names(dir: &Path) {
+    let tmp = dir.join("containers.json.tmp");
+    let written = serde_json::to_vec(&container_names())
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| fs::write(&tmp, bytes))
+        .and_then(|()| fs::rename(&tmp, dir.join("containers.json")));
+    if let Err(e) = written {
+        eprintln!("resourcewatch-gpu-clients: failed to write container names: {e}");
+    }
+}
+
 fn main() {
     let dir = std::env::var_os("RUNTIME_DIRECTORY")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/run/resourcewatch-gpu"));
     let out = dir.join("intel-clients.json");
 
-    let mut prev = scan();
+    write_names(&dir);
+    let mut fds = discover();
+    let mut prev = scan(&fds);
     let mut prev_at = Instant::now();
+    let mut cycle = 0;
     loop {
         thread::sleep(INTERVAL);
-        let current = scan();
+        cycle += 1;
+        if cycle % DISCOVER_EVERY == 0 {
+            fds = discover();
+            write_names(&dir);
+        }
+        let current = scan(&fds);
         let elapsed_ns = prev_at.elapsed().as_nanos() as f64;
         prev_at = Instant::now();
 

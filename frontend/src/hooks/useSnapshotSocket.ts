@@ -54,7 +54,7 @@ export function useSnapshotSocket(): SnapshotSocketState {
 
       const scheduleReconnect = () => {
         setConnected(false)
-        if (cancelled) return
+        if (cancelled || document.hidden) return
         reconnectTimer = setTimeout(connect, backoffMs)
         backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS)
       }
@@ -63,10 +63,24 @@ export function useSnapshotSocket(): SnapshotSocketState {
       socket.onerror = () => socket?.close()
     }
 
-    connect()
+    // A hidden tab draws nothing, so disconnect and let the server idle.
+    function onVisibilityChange() {
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      if (socket) {
+        socket.onclose = socket.onerror = socket.onmessage = null
+        socket.close()
+        socket = null
+      }
+      setConnected(false)
+      if (!document.hidden) connect()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    if (!document.hidden) connect()
 
     return () => {
       cancelled = true
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       socket?.close()
     }

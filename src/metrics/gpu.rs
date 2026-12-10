@@ -58,7 +58,7 @@ pub struct GpuMonitor {
 
 fn process_name(sys: &System, pid: u32) -> String {
     sys.process(Pid::from_u32(pid))
-        .map(|p| p.name().to_string_lossy().into_owned())
+        .map(crate::metrics::processes::display_name)
         .unwrap_or_else(|| format!("pid {pid}"))
 }
 

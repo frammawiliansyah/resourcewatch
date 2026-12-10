@@ -55,12 +55,3 @@ body {
 .sparkline .u-legend {
   display: none;
 }
-
-.history-chart .u-legend {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.history-chart .u-inline.u-live th {
-  font-weight: 500;
-}

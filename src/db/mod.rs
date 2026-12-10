@@ -11,7 +11,8 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
-         PRAGMA auto_vacuum=INCREMENTAL;",
+         PRAGMA auto_vacuum=INCREMENTAL;
+         PRAGMA journal_size_limit=8388608;",
     )?;
     conn.execute_batch(include_str!("schema.sql"))?;
     Ok(conn)
@@ -20,7 +21,6 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
 pub fn insert_snapshot(conn: &mut Connection, snap: &Snapshot) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     let per_core_json = serde_json::to_string(&snap.cpu.per_core).unwrap_or_default();
-    let top_processes_json = serde_json::to_string(&snap.processes).unwrap_or_default();
 
     tx.execute(
         "INSERT INTO snapshots (
@@ -29,8 +29,8 @@ pub fn insert_snapshot(conn: &mut Connection, snap: &Snapshot) -> rusqlite::Resu
             gpu_available, gpu_util_pct, gpu_mem_used_bytes, gpu_mem_total_bytes, gpu_temp_c, gpu_power_w, gpu_fan_pct,
             net_rx_bytes_per_sec, net_tx_bytes_per_sec,
             disk_read_bytes_per_sec, disk_write_bytes_per_sec,
-            battery_available, battery_pct, battery_status, top_processes_json
-        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
+            battery_available
+        ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,0)",
         params![
             snap.ts as i64,
             snap.cpu.usage_pct,
@@ -52,10 +52,6 @@ pub fn insert_snapshot(conn: &mut Connection, snap: &Snapshot) -> rusqlite::Resu
             snap.network.tx_bytes_per_sec as i64,
             snap.disk_io.read_bytes_per_sec as i64,
             snap.disk_io.write_bytes_per_sec as i64,
-            snap.battery.available,
-            snap.battery.pct,
-            snap.battery.status,
-            top_processes_json,
         ],
     )?;
 
@@ -108,6 +104,39 @@ pub fn available_mounts(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         conn.prepare("SELECT DISTINCT mount_point FROM disk_usage_snapshots ORDER BY mount_point")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     rows.collect()
+}
+
+/// Averages neighbouring rows so a chart never receives more than `max`
+/// points (3 days of raw history is about 26,000). Non-numeric fields keep
+/// the value of the last row in each bucket.
+pub fn downsample(points: Vec<Value>, max: usize) -> Vec<Value> {
+    if points.len() <= max {
+        return points;
+    }
+    points
+        .chunks(points.len().div_ceil(max))
+        .map(|bucket| {
+            let mut merged = bucket[bucket.len() - 1].clone();
+            if let Some(fields) = merged.as_object_mut() {
+                for (key, value) in fields.iter_mut() {
+                    if key == "ts" || !(value.is_number() || value.is_null()) {
+                        continue;
+                    }
+                    let samples: Vec<f64> = bucket.iter().filter_map(|p| p[key].as_f64()).collect();
+                    if samples.is_empty() {
+                        continue;
+                    }
+                    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+                    *value = if key.contains("bytes") {
+                        json!(mean.round() as i64)
+                    } else {
+                        json!((mean * 100.0).round() / 100.0)
+                    };
+                }
+            }
+            merged
+        })
+        .collect()
 }
 
 /// Historical query dispatch. `mount` is required (and used) only for the
@@ -199,19 +228,6 @@ pub fn query_history(
                     "ts": row.get::<_, i64>(0)?,
                     "cpu_temp_c": row.get::<_, Option<f64>>(1)?,
                     "gpu_temp_c": row.get::<_, Option<f64>>(2)?,
-                }))
-            })?;
-            rows.collect()
-        }
-        "battery" => {
-            let mut stmt = conn.prepare(
-                "SELECT ts, battery_pct, battery_status FROM snapshots WHERE ts BETWEEN ?1 AND ?2 ORDER BY ts",
-            )?;
-            let rows = stmt.query_map(params![from_ts, to_ts], |row| {
-                Ok(json!({
-                    "ts": row.get::<_, i64>(0)?,
-                    "pct": row.get::<_, Option<f64>>(1)?,
-                    "status": row.get::<_, Option<String>>(2)?,
                 }))
             })?;
             rows.collect()

@@ -8,3 +8,6 @@
 # Local install/test artifacts
 config.toml.new
 config.toml.bak
+
+# MCP server dependencies
+/mcp/node_modules

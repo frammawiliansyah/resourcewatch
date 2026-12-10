@@ -1,8 +1,10 @@
+pub mod auth;
 pub mod rest;
 pub mod ws;
 
 use crate::state::AppState;
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
@@ -17,6 +19,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/fans", get(rest::fans))
         .route("/fans/mode", post(rest::set_fan_mode))
         .route("/processes/kill", post(rest::kill_process))
+        .route("/service", post(rest::control_service))
         .route("/history", get(rest::history));
 
     let static_dir = &state.config.frontend.static_dir;
@@ -35,6 +38,11 @@ pub fn build_router(state: AppState) -> Router {
     // safety net for hitting the API directly from the Vite origin.
     if cfg!(debug_assertions) {
         router = router.layer(CorsLayer::permissive());
+    }
+
+    match auth::Auth::from_env() {
+        Some(auth) => router = router.layer(from_fn_with_state(auth, auth::require_auth)),
+        None => tracing::warn!("RW_REMOTE_PASSWORD not set, remote access needs no password"),
     }
 
     router.with_state(state)

@@ -2,6 +2,7 @@ use crate::db;
 use crate::error::AppError;
 use crate::metrics::fans;
 use crate::metrics::processes;
+use crate::metrics::service;
 use crate::state::AppState;
 use axum::Json;
 use axum::extract::{ConnectInfo, Query, State};
@@ -45,7 +46,7 @@ pub struct FanModeBody {
 /// The dashboard may also be published through a tunnel (e.g. Cloudflare),
 /// whose requests arrive from loopback too, so the Host and Cloudflare
 /// headers are checked as well as the peer address.
-fn is_local_request(peer: SocketAddr, headers: &HeaderMap) -> bool {
+pub(crate) fn is_local_request(peer: SocketAddr, headers: &HeaderMap) -> bool {
     if !peer.ip().is_loopback() || headers.contains_key("cf-connecting-ip") {
         return false;
     }
@@ -85,6 +86,34 @@ pub async fn set_fan_mode(
     Ok(Json(
         serde_json::to_value(fans::report()).unwrap_or(Value::Null),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ServiceBody {
+    pub action: String,
+}
+
+/// Localhost only, like fan control.
+pub async fn control_service(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServiceBody>,
+) -> Result<Json<Value>, AppError> {
+    if !is_local_request(peer, &headers) {
+        return Err(AppError::forbidden(
+            "service control is only available from localhost",
+        ));
+    }
+    if !service::ACTIONS.contains(&body.action.as_str()) {
+        return Err(AppError::bad_request("action must be 'start' or 'stop'"));
+    }
+    let action = body.action.clone();
+    tokio::task::spawn_blocking(move || service::control(&action))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(AppError::internal)?;
+
+    Ok(Json(json!({ "action": body.action })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +162,8 @@ pub struct HistoryParams {
     pub iface: Option<String>,
 }
 
+const MAX_HISTORY_POINTS: usize = 720;
+
 const VALID_METRICS: &[&str] = &[
     "cpu",
     "ram",
@@ -141,7 +172,6 @@ const VALID_METRICS: &[&str] = &[
     "diskio",
     "storage",
     "temperature",
-    "battery",
 ];
 
 fn range_to_millis(range: &str) -> Option<i64> {
@@ -202,7 +232,7 @@ pub async fn history(
             mount.as_deref(),
             iface.as_deref(),
         )?;
-        Ok((points, None))
+        Ok((db::downsample(points, MAX_HISTORY_POINTS), None))
     })
     .await
     .map_err(|e| AppError::internal(e.to_string()))??;

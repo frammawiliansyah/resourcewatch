@@ -13,6 +13,8 @@ ExecStart=/opt/resourcewatch/resourcewatch
 Restart=on-failure
 RestartSec=2
 Environment=RUST_LOG=info
+# Optional: RW_REMOTE_PASSWORD=... makes anything but localhost ask for it.
+EnvironmentFile=-/etc/resourcewatch/remote.env
 
 # Port override. `deploy/install.sh --port N` rewrites this line; you can
 # also uncomment and edit it by hand instead of editing config.toml:
