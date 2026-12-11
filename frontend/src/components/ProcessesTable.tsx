@@ -5,6 +5,9 @@ import { formatBytes, formatPct } from '../lib/format'
 import type { Snapshot } from '../lib/types'
 
 /** The backend enforces this; checking here just avoids offering a button it would reject. */
+/** The backend sends this many rows; the table keeps the height of all of them. */
+const ROWS = 8
+
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 export function ProcessesTable({ snapshot }: { snapshot: Snapshot }) {
@@ -48,18 +51,59 @@ export function ProcessesTable({ snapshot }: { snapshot: Snapshot }) {
           </thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.pid} className="border-t border-[var(--border)]">
+              <tr key={p.pid} className="h-[62px] border-t border-[var(--border)]">
                 <td className="py-1.5 text-[var(--text-muted)] tabular-nums">{p.pid}</td>
-                <td className="py-1.5 truncate max-w-[180px]">{p.name}</td>
+                <td className="max-w-[260px] py-1.5">
+                  <div className="h-5 truncate leading-5" title={p.name}>
+                    {p.name}
+                  </div>
+                  <ProcessOrigin path={p.path} unit={p.unit} />
+                </td>
                 <td className="py-1.5 text-right tabular-nums">{formatPct(p.cpu_pct, 1)}</td>
                 <td className="py-1.5 text-right tabular-nums">{formatBytes(p.mem_bytes)}</td>
               </tr>
+            ))}
+            {Array.from({ length: Math.max(0, ROWS - rows.length) }, (_, i) => (
+              <tr key={`empty-${i}`} className="h-[62px] border-t border-[var(--border)]" />
             ))}
           </tbody>
         </table>
       </div>
 
       <StuckProcesses snapshot={snapshot} />
+    </div>
+  )
+}
+
+/** The home folder is shortened so the useful end of a path stays visible. */
+function shortPath(path: string): string {
+  return path.replace(/^\/home\/[^/]+/, '~')
+}
+
+/** A long folder is cut in the middle so the file name stays readable. */
+function PathLine({ path }: { path: string }) {
+  const i = path.lastIndexOf('/')
+  if (i <= 0) return <div className="truncate leading-[15px]">{path}</div>
+  return (
+    <div className="flex min-w-0">
+      <span className="truncate">{path.slice(0, i)}</span>
+      <span className="shrink-0">{path.slice(i)}</span>
+    </div>
+  )
+}
+
+/** Where a process comes from: its path (script or program) and the systemd unit. */
+function ProcessOrigin({ path, unit }: { path: string | null; unit: string | null }) {
+  // Always two lines tall, so the card does not change height as the data changes.
+  const title = [path, unit].filter(Boolean).join('\n')
+  return (
+    <div className="h-[30px] overflow-hidden text-[11px] leading-[15px] text-[var(--text-muted)]" title={title}>
+      {path && (
+        <div className="h-[15px]">
+          <PathLine path={shortPath(path)} />
+        </div>
+      )}
+      {unit && <div className="h-[15px] truncate">{unit}</div>}
     </div>
   )
 }

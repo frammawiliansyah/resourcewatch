@@ -24,6 +24,10 @@ pub struct ProcessEntry {
     pub name: String,
     pub cpu_pct: f32,
     pub mem_bytes: u64,
+    /// The program, or for an interpreter the script it runs, as written on the command line.
+    pub path: Option<String>,
+    /// The systemd service or scope the process belongs to.
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,20 +81,30 @@ pub fn display_name(p: &sysinfo::Process) -> String {
     describe(&p.name().to_string_lossy(), &args)
 }
 
-fn describe(name: &str, args: &[String]) -> String {
+/// What an interpreter was asked to run.
+enum Target<'a> {
+    Module(&'a str),
+    Script(&'a str),
+}
+
+fn interpreter(args: &[String]) -> Option<&str> {
     let program = args
         .first()
-        .and_then(|a| Path::new(a).file_name()?.to_str())
-        .unwrap_or_default();
-    if !INTERPRETERS.iter().any(|i| program.starts_with(i)) {
-        return name.to_string();
-    }
+        .and_then(|a| Path::new(a).file_name()?.to_str())?;
+    INTERPRETERS
+        .iter()
+        .any(|i| program.starts_with(i))
+        .then_some(program)
+}
+
+/// The `-m` module or script path among the arguments of an interpreter; nothing else is looked at.
+fn target(args: &[String]) -> Option<Target<'_>> {
     let mut rest = args.iter().skip(1);
     while let Some(arg) = rest.next() {
         if arg == "-m"
             && let Some(module) = rest.next()
         {
-            return format!("{program} {module}");
+            return Some(Target::Module(module));
         }
         if arg == "-c" || arg == "-e" {
             break;
@@ -103,10 +117,62 @@ fn describe(name: &str, args: &[String]) -> String {
                     .iter()
                     .any(|ext| arg.ends_with(ext)));
         if looks_like_script {
-            return format!("{program} {}", script_label(Path::new(arg)));
+            return Some(Target::Script(arg));
         }
     }
-    program.to_string()
+    None
+}
+
+fn describe(name: &str, args: &[String]) -> String {
+    let Some(program) = interpreter(args) else {
+        return name.to_string();
+    };
+    match target(args) {
+        Some(Target::Module(module)) => format!("{program} {module}"),
+        Some(Target::Script(script)) => format!("{program} {}", script_label(Path::new(script))),
+        None => program.to_string(),
+    }
+}
+
+/// Where the program lives: the script of an interpreter, otherwise the first
+/// word of the command line when it is an absolute path. Nothing else of the
+/// command line is returned.
+fn command_path(args: &[String]) -> Option<String> {
+    if interpreter(args).is_some() {
+        return match target(args) {
+            Some(Target::Script(script)) => Some(script.to_string()),
+            _ => None,
+        };
+    }
+    args.first()
+        .filter(|a| a.starts_with('/') && !a.contains([' ', '=']))
+        .cloned()
+}
+
+/// The last service or scope in a cgroup line such as
+/// `0::/system.slice/paranje-v2-api.service`.
+fn unit_of(cgroup: &str) -> Option<String> {
+    cgroup
+        .lines()
+        .filter_map(|l| l.rsplit(':').next())
+        .flat_map(|path| path.rsplit('/'))
+        .find(|part| part.ends_with(".service") || part.ends_with(".scope"))
+        .filter(|unit| *unit != "init.scope")
+        .map(tidy_unit)
+}
+
+/// systemd escapes `-` as `\x2d` in unit names, and a container is only a hash.
+fn tidy_unit(unit: &str) -> String {
+    let unit = unit.replace("\\x2d", "-");
+    match unit
+        .strip_prefix("docker-")
+        .and_then(|h| h.strip_suffix(".scope"))
+    {
+        Some(hash) if hash.len() >= 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            format!("docker container {}", &hash[..12])
+        }
+        _ => unit,
+    }
 }
 
 /// The file name, or for something like `openclaw/dist/index.js` the nearest
@@ -137,6 +203,8 @@ pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesIn
             name: display_name(p),
             cpu_pct: p.cpu_usage(),
             mem_bytes: p.memory(),
+            path: None,
+            unit: None,
         })
         .collect();
 
@@ -186,10 +254,26 @@ pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesIn
     stuck.sort_by(|a, b| b.stuck_secs.cmp(&a.stuck_secs));
 
     entries.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-    let top_cpu = entries.iter().take(TOP_N).cloned().collect();
+    let mut top_cpu: Vec<ProcessEntry> = entries.iter().take(TOP_N).cloned().collect();
 
     entries.sort_by_key(|e| std::cmp::Reverse(e.mem_bytes));
-    let top_mem = entries.into_iter().take(TOP_N).collect();
+    let mut top_mem: Vec<ProcessEntry> = entries.into_iter().take(TOP_N).collect();
+
+    // Only the rows that are shown: the cgroup is a file read per process.
+    for e in top_cpu.iter_mut().chain(top_mem.iter_mut()) {
+        let Some(p) = sys.process(sysinfo::Pid::from_u32(e.pid)) else {
+            continue;
+        };
+        let args: Vec<String> = p
+            .cmd()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        e.path = command_path(&args);
+        e.unit = std::fs::read_to_string(format!("/proc/{}/cgroup", e.pid))
+            .ok()
+            .and_then(|c| unit_of(&c));
+    }
 
     ProcessesInfo {
         top_cpu,
@@ -220,7 +304,7 @@ pub fn kill(pid: u32) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{command_path, describe, unit_of};
 
     fn run(name: &str, cmd: &str) -> String {
         let args: Vec<String> = cmd.split(' ').map(String::from).collect();
@@ -261,5 +345,46 @@ mod tests {
             "node"
         );
         assert_eq!(run("python", "python -c secret/value"), "python");
+    }
+
+    fn words(cmd: &str) -> Vec<String> {
+        cmd.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn path_is_the_script_or_the_program() {
+        assert_eq!(
+            command_path(&words("/usr/bin/node /home/u/app/mcp/server.js --token abc")),
+            Some("/home/u/app/mcp/server.js".to_string())
+        );
+        assert_eq!(
+            command_path(&words("/opt/paranje-backend-v2/bin/api")),
+            Some("/opt/paranje-backend-v2/bin/api".to_string())
+        );
+        assert_eq!(command_path(&words("python3 -m http.server")), None);
+        assert_eq!(command_path(&words("postgres: 15/main: checkpointer")), None);
+        assert_eq!(command_path(&words("node --db postgres://u:p@h/db")), None);
+    }
+
+    #[test]
+    fn unit_comes_from_the_cgroup() {
+        assert_eq!(
+            unit_of("0::/system.slice/paranje-v2-api.service\n"),
+            Some("paranje-v2-api.service".to_string())
+        );
+        assert_eq!(
+            unit_of("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope\n"),
+            Some("app-x.scope".to_string())
+        );
+        assert_eq!(
+            unit_of("0::/system.slice/docker-a612eca0b2a13b777caa710a12f694bd40f267a7068643f9ba01863644229690.scope\n"),
+            Some("docker container a612eca0b2a1".to_string())
+        );
+        assert_eq!(
+            unit_of("0::/user.slice/app.slice/app-gnome-google\\x2dchrome-1.scope\n"),
+            Some("app-gnome-google-chrome-1.scope".to_string())
+        );
+        assert_eq!(unit_of("0::/init.scope\n"), None);
+        assert_eq!(unit_of("0::/\n"), None);
     }
 }

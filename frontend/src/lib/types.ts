@@ -69,6 +69,10 @@ export interface ProcessEntry {
   name: string
   cpu_pct: number
   mem_bytes: number
+  /** The program, or the script an interpreter runs. */
+  path: string | null
+  /** The systemd service or scope it belongs to. */
+  unit: string | null
 }
 
 export interface StuckProcessEntry {
