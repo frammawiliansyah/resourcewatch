@@ -1,20 +1,40 @@
 #!/usr/bin/env bash
-# Runs the user's gamemode-on or gamemode-off and records how it went where
-# ResourceWatch can read it. Started as rw-gamemode@on|off.service, as root.
+# Game Mode from the dashboard, run as root by rw-gamemode@on|off.service.
+#   on:  gamemode-on --heavy (containers, mysql, postgresql, redis, openclaw-gateway), then fans to 100%
+#   off: gamemode-off (brings all of that back), then fans to auto
+# How it went is recorded where ResourceWatch can read it.
 set -u
 action="$1"
 [[ "$action" == on || "$action" == off ]] || exit 2
-user="$(sed -n 's/.*"user":"\([^"]*\)".*/\1/p' /etc/resourcewatch/gamemode.json)"
+config=/etc/resourcewatch/gamemode.json
+user="$(sed -n 's/.*"user":"\([^"]*\)".*/\1/p' "$config")"
+uid="$(sed -n 's/.*"uid":\([0-9]*\).*/\1/p' "$config")"
 home="$(getent passwd "$user" | cut -d: -f6)"
 result=/run/rw-gamemode.result
 
 : > "$result"
 chmod 0644 "$result"
-out="$(runuser -u "$user" -- env HOME="$home" PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "gamemode-$action" 2>&1)"
-code=$?
-if [[ $code -eq 0 ]]; then
+
+as_user() {
+  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+    PATH="$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@" 2>&1
+}
+fans() { systemctl start --no-ask-password "fan-mode@$1.service" 2>&1; }
+
+problem=""
+if [[ "$action" == on ]]; then
+  out="$(as_user gamemode-on --heavy)" || problem="$(printf '%s' "$out" | tail -n 1)"
+  # Only heat up the fans when the machine really switched to game mode.
+  [[ -n "$problem" ]] || { out="$(fans 100)" || problem="fans: $(printf '%s' "$out" | tail -n 1)"; }
+else
+  out="$(as_user gamemode-off)" || problem="$(printf '%s' "$out" | tail -n 1)"
+  # The fans go back to auto even when something above failed.
+  out="$(fans auto)" || problem="${problem:-fans: $(printf '%s' "$out" | tail -n 1)}"
+fi
+
+if [[ -z "$problem" ]]; then
   echo ok > "$result"
 else
-  echo "error: $(printf '%s' "$out" | tail -n 1)" > "$result"
+  echo "error: $problem" > "$result"
+  exit 1
 fi
-exit $code

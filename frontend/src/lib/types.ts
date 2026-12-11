@@ -139,6 +139,7 @@ export interface GameModeInfo {
   on: boolean
   busy: boolean
   stopped: number
+  services: number
   error: string | null
 }
 

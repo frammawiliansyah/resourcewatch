@@ -476,7 +476,7 @@ sudo systemctl restart resourcewatch
 
 ## Game Mode switch
 
-A card with a button that runs your own `gamemode-on` and `gamemode-off` commands (in `~/.local/bin`) from the dashboard, for example to stop background containers before gaming and bring them back afterwards (works from `localhost` only). The commands run in their own systemd unit, so ResourceWatch itself is never stopped by them. The card shows how many containers are stopped and stays right when you use the commands from a terminal too.
+A card with a button that runs your own `gamemode-on` and `gamemode-off` commands (in `~/.local/bin`) from the dashboard, for example to stop background containers before gaming and bring them back afterwards (works from `localhost` only). Turning it on runs `gamemode-on --heavy` and sets the fans to 100%; turning it off restores everything and sets the fans back to auto. The fan step needs the [fan control](#fan-control-asus-laptops) setup. The commands run in their own systemd unit, so ResourceWatch itself is never stopped by them. The card shows how many containers are stopped and stays right when you use the commands from a terminal too.
 
 ```bash
 sudo ./deploy/gamemode/install.sh "$USER"

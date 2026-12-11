@@ -24,9 +24,10 @@ export function GameModeCard({ gamemode }: { gamemode: GameModeInfo }) {
   }
 
   const headline = busy ? (gamemode.on ? 'Restoring...' : 'Starting...') : gamemode.on ? 'On' : 'Off'
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const text = gamemode.on
-    ? `${gamemode.stopped} background container${gamemode.stopped === 1 ? '' : 's'} stopped to free CPU, RAM and disk. Turn off to start them again.`
-    : 'Stops background containers so games get more CPU, RAM and disk. Turn off brings them back.'
+    ? `${plural(gamemode.stopped, 'container')} and ${plural(gamemode.services, 'service')} stopped, fans at 100%. Turn off brings them back and sets the fans to Auto.`
+    : 'Stops background containers, databases and the OpenClaw gateway, and sets the fans to 100%. Turn off restores everything and sets the fans back to Auto.'
 
   return (
     <Card icon={Gamepad2} title="Game Mode" headline={headline}>

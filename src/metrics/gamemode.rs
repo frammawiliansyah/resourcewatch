@@ -1,6 +1,8 @@
 //! A switch for the user's `gamemode-on` / `gamemode-off` commands, which stop
-//! background containers before gaming and bring them back afterwards. Set up
-//! with `deploy/gamemode/install.sh`; without it nothing is shown.
+//! background containers and services before gaming and bring them back
+//! afterwards. Turning it on also sets the fans to 100%, turning it off sets
+//! them back to auto. Set up with `deploy/gamemode/install.sh`; without it
+//! nothing is shown.
 //!
 //! The commands run in their own root-owned unit, `rw-gamemode@on|off.service`,
 //! so ResourceWatch is never part of what they stop. "On" is read from the
@@ -29,6 +31,8 @@ pub struct GameModeInfo {
     pub busy: bool,
     /// How many containers `gamemode-on` stopped.
     pub stopped: usize,
+    /// How many services (databases, the gateway) it stopped.
+    pub services: usize,
     pub error: Option<String>,
 }
 
@@ -48,6 +52,7 @@ impl GameModeMonitor {
     pub fn collect(&self) -> Option<GameModeInfo> {
         let c = self.config.as_ref()?;
         let containers = fs::read_to_string(format!("{}/containers", c.state_dir)).ok();
+        let units = fs::read_to_string(format!("{}/units", c.state_dir)).unwrap_or_default();
         let busy = ACTIONS.iter().any(|a| {
             fs::read_to_string(format!(
                 "/sys/fs/cgroup/system.slice/system-rw\\x2dgamemode.slice/rw-gamemode@{a}.service/cgroup.procs"
@@ -64,6 +69,7 @@ impl GameModeMonitor {
             stopped: containers
                 .map(|c| c.lines().filter(|l| !l.trim().is_empty()).count())
                 .unwrap_or(0),
+            services: units.lines().filter(|l| !l.trim().is_empty()).count(),
             error,
         })
     }
