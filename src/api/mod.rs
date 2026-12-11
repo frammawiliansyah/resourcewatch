@@ -20,6 +20,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/fans/mode", post(rest::set_fan_mode))
         .route("/processes/kill", post(rest::kill_process))
         .route("/service", post(rest::control_service))
+        .route("/gamemode", post(rest::control_gamemode))
         .route("/history", get(rest::history));
 
     let static_dir = &state.config.frontend.static_dir;

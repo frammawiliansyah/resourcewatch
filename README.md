@@ -362,6 +362,7 @@ resourcewatch/
 ├── deploy/
 │   ├── install.sh      # One-time cross-platform setup
 │   ├── fan-control/    # Optional ASUS fan-mode helper (root guard + polkit)
+│   ├── gamemode/       # Optional Game Mode switch (user unit + polkit)
 │   ├── gpu-clients/    # Optional Intel per-process GPU usage reader
 │   ├── systemd/        # Linux service unit
 │   └── launchd/        # macOS agent template
@@ -470,6 +471,15 @@ Show a button that starts and stops one systemd user service, such as a local LL
 
 ```bash
 sudo ./deploy/user-service/install.sh "$USER" my-llm.service "Local LLM"
+sudo systemctl restart resourcewatch
+```
+
+## Game Mode switch
+
+A card with a button that runs your own `gamemode-on` and `gamemode-off` commands (in `~/.local/bin`) from the dashboard, for example to stop background containers before gaming and bring them back afterwards (works from `localhost` only). The commands run in their own systemd unit, so ResourceWatch itself is never stopped by them. The card shows how many containers are stopped and stays right when you use the commands from a terminal too.
+
+```bash
+sudo ./deploy/gamemode/install.sh "$USER"
 sudo systemctl restart resourcewatch
 ```
 

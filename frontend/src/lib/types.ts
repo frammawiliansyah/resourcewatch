@@ -135,9 +135,17 @@ export interface ServiceInfo {
   mem_bytes: number
 }
 
+export interface GameModeInfo {
+  on: boolean
+  busy: boolean
+  stopped: number
+  error: string | null
+}
+
 export interface Snapshot {
   containers: ContainerInfo[]
   service: ServiceInfo | null
+  gamemode: GameModeInfo | null
   ts: number
   cpu: CpuInfo
   ram: RamInfo

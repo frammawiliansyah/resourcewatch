@@ -49,6 +49,18 @@ export async function controlService(action: 'start' | 'stop'): Promise<void> {
   }
 }
 
+export async function controlGameMode(action: 'on' | 'off'): Promise<void> {
+  const res = await fetch('/api/gamemode', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(body.error ?? `POST /api/gamemode failed: ${res.status}`)
+  }
+}
+
 export function wsUrl(path: string): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${protocol}//${window.location.host}${path}`

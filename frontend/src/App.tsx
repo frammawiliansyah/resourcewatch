@@ -1,8 +1,8 @@
 import { CpuCard } from './components/cards/CpuCard'
-import { DiskIoCard } from './components/cards/DiskIoCard'
 import { FanCurveCard } from './components/cards/FanCurveCard'
+import { GameModeCard } from './components/cards/GameModeCard'
 import { GpuCard } from './components/cards/GpuCard'
-import { NetworkCard } from './components/cards/NetworkCard'
+import { NetworkDiskCard } from './components/cards/NetworkDiskCard'
 import { RamCard } from './components/cards/RamCard'
 import { ServiceCard } from './components/cards/ServiceCard'
 import { StorageCard } from './components/cards/StorageCard'
@@ -56,8 +56,8 @@ export default function App() {
               <RamCard snapshot={snapshot} history={history} />
               {snapshot.service && <ServiceCard service={snapshot.service} />}
               <StorageCard snapshot={snapshot} />
-              <NetworkCard snapshot={snapshot} history={history} />
-              <DiskIoCard snapshot={snapshot} history={history} />
+              <NetworkDiskCard snapshot={snapshot} history={history} />
+              {snapshot.gamemode && <GameModeCard gamemode={snapshot.gamemode} />}
               <ThermalCard snapshot={snapshot} history={history} />
               <FanCurveCard snapshot={snapshot} />
               <GpuCard snapshot={snapshot} history={history} />

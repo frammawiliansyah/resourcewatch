@@ -1,6 +1,7 @@
 use crate::db;
 use crate::error::AppError;
 use crate::metrics::fans;
+use crate::metrics::gamemode;
 use crate::metrics::processes;
 use crate::metrics::service;
 use crate::state::AppState;
@@ -109,6 +110,34 @@ pub async fn control_service(
     }
     let action = body.action.clone();
     tokio::task::spawn_blocking(move || service::control(&action))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(AppError::internal)?;
+
+    Ok(Json(json!({ "action": body.action })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GameModeBody {
+    pub action: String,
+}
+
+/// Localhost only, like fan control.
+pub async fn control_gamemode(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<GameModeBody>,
+) -> Result<Json<Value>, AppError> {
+    if !is_local_request(peer, &headers) {
+        return Err(AppError::forbidden(
+            "game mode is only available from localhost",
+        ));
+    }
+    if !gamemode::ACTIONS.contains(&body.action.as_str()) {
+        return Err(AppError::bad_request("action must be 'on' or 'off'"));
+    }
+    let action = body.action.clone();
+    tokio::task::spawn_blocking(move || gamemode::control(&action))
         .await
         .map_err(|e| AppError::internal(e.to_string()))?
         .map_err(AppError::internal)?;

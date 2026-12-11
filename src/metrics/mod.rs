@@ -2,6 +2,7 @@ pub mod containers;
 pub mod cpu;
 pub mod diskio;
 pub mod fans;
+pub mod gamemode;
 pub mod gpu;
 pub mod intel_gpu;
 pub mod network;
@@ -31,6 +32,7 @@ pub struct Snapshot {
     pub processes: processes::ProcessesInfo,
     pub containers: Vec<containers::ContainerInfo>,
     pub service: Option<service::ServiceInfo>,
+    pub gamemode: Option<gamemode::GameModeInfo>,
 }
 
 pub struct Collector {
@@ -43,6 +45,7 @@ pub struct Collector {
     stuck_processes: processes::StuckTracker,
     containers: containers::ContainerMonitor,
     service: service::ServiceMonitor,
+    gamemode: gamemode::GameModeMonitor,
     last_tick: Instant,
 }
 
@@ -58,6 +61,7 @@ impl Collector {
             stuck_processes: processes::StuckTracker::new(),
             containers: containers::ContainerMonitor::default(),
             service: service::ServiceMonitor::new(),
+            gamemode: gamemode::GameModeMonitor::new(),
             last_tick: Instant::now(),
         }
     }
@@ -102,6 +106,7 @@ impl Collector {
             processes: processes::collect(&self.sys, &mut self.stuck_processes),
             containers: self.containers.collect(elapsed_secs),
             service: self.service.collect(),
+            gamemode: self.gamemode.collect(),
         }
     }
 }
