@@ -40,31 +40,37 @@ export function ProcessesTable({ snapshot }: { snapshot: Snapshot }) {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[420px] text-left text-sm">
+        <table className="w-full min-w-[420px] table-fixed text-left text-sm">
+          <colgroup>
+            <col className="w-24" />
+            <col />
+            <col className="w-24" />
+            <col className="w-20" />
+          </colgroup>
           <thead>
             <tr className="text-xs text-[var(--text-muted)]">
-              <th className="pb-2 font-medium">PID</th>
-              <th className="pb-2 font-medium">Name</th>
-              <th className="pb-2 text-right font-medium">CPU</th>
+              <th className="pb-2 pr-4 font-medium">PID</th>
+              <th className="pb-2 pr-4 font-medium">Name</th>
+              <th className="pb-2 pr-4 text-right font-medium">CPU</th>
               <th className="pb-2 text-right font-medium">RAM</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((p) => (
-              <tr key={p.pid} className="h-[62px] border-t border-[var(--border)]">
-                <td className="py-1.5 text-[var(--text-muted)] tabular-nums">{p.pid}</td>
-                <td className="max-w-[260px] py-1.5">
+              <tr key={p.pid} className="h-[48px] border-t border-[var(--border)]">
+                <td className="py-1.5 pr-4 text-[var(--text-muted)] tabular-nums">{p.pid}</td>
+                <td className="min-w-0 py-1.5 pr-4">
                   <div className="h-5 truncate leading-5" title={p.name}>
                     {p.name}
                   </div>
                   <ProcessOrigin path={p.path} unit={p.unit} />
                 </td>
-                <td className="py-1.5 text-right tabular-nums">{formatPct(p.cpu_pct, 1)}</td>
+                <td className="py-1.5 pr-4 text-right tabular-nums">{formatPct(p.cpu_pct, 1)}</td>
                 <td className="py-1.5 text-right tabular-nums">{formatBytes(p.mem_bytes)}</td>
               </tr>
             ))}
             {Array.from({ length: Math.max(0, ROWS - rows.length) }, (_, i) => (
-              <tr key={`empty-${i}`} className="h-[62px] border-t border-[var(--border)]" />
+              <tr key={`empty-${i}`} className="h-[48px] border-t border-[var(--border)]" />
             ))}
           </tbody>
         </table>
@@ -94,16 +100,15 @@ function PathLine({ path }: { path: string }) {
 
 /** Where a process comes from: its path (script or program) and the systemd unit. */
 function ProcessOrigin({ path, unit }: { path: string | null; unit: string | null }) {
-  // Always two lines tall, so the card does not change height as the data changes.
+  // Always one line tall, so the card does not change height as the data changes. The unit is in the tooltip.
   const title = [path, unit].filter(Boolean).join('\n')
   return (
-    <div className="h-[30px] overflow-hidden text-[11px] leading-[15px] text-[var(--text-muted)]" title={title}>
+    <div className="h-[15px] overflow-hidden text-[11px] leading-[15px] text-[var(--text-muted)]" title={title}>
       {path && (
         <div className="h-[15px]">
           <PathLine path={shortPath(path)} />
         </div>
       )}
-      {unit && <div className="h-[15px] truncate">{unit}</div>}
     </div>
   )
 }

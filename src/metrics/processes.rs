@@ -134,19 +134,25 @@ fn describe(name: &str, args: &[String]) -> String {
     }
 }
 
-/// Where the program lives: the script of an interpreter, otherwise the first
-/// word of the command line when it is an absolute path. Nothing else of the
-/// command line is returned.
+/// The first word of a command line when it is an absolute path. Some programs (Chrome) rewrite
+/// their command line into one string, so the first argument holds every argument: only the
+/// part before the first space is kept.
+fn first_path(arg: &str) -> Option<String> {
+    let word = arg.split(' ').next()?;
+    (word.starts_with('/') && !word.contains('=')).then(|| word.to_string())
+}
+
+/// Where the program lives: the script of an interpreter (or the interpreter itself when it has
+/// no script, such as `python -c`), otherwise the first word of the command line when it is an
+/// absolute path. Nothing else of the command line is returned.
 fn command_path(args: &[String]) -> Option<String> {
-    if interpreter(args).is_some() {
-        return match target(args) {
-            Some(Target::Script(script)) => Some(script.to_string()),
-            _ => None,
-        };
+    let first = args.first()?;
+    if interpreter(args).is_some()
+        && let Some(Target::Script(script)) = target(args)
+    {
+        return Some(script.to_string());
     }
-    args.first()
-        .filter(|a| a.starts_with('/') && !a.contains([' ', '=']))
-        .cloned()
+    first_path(first)
 }
 
 /// The last service or scope in a cgroup line such as
@@ -269,7 +275,12 @@ pub fn collect(sys: &sysinfo::System, tracker: &mut StuckTracker) -> ProcessesIn
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        e.path = command_path(&args);
+        // The program file the kernel runs when the command line does not name it (`claude`).
+        e.path = command_path(&args).or_else(|| {
+            p.exe()
+                .map(|x| x.to_string_lossy().into_owned())
+                .filter(|x| x.starts_with('/'))
+        });
         e.unit = std::fs::read_to_string(format!("/proc/{}/cgroup", e.pid))
             .ok()
             .and_then(|c| unit_of(&c));
@@ -362,6 +373,16 @@ mod tests {
             Some("/opt/paranje-backend-v2/bin/api".to_string())
         );
         assert_eq!(command_path(&words("python3 -m http.server")), None);
+        // Chrome puts its whole command line in one argument.
+        assert_eq!(
+            command_path(&["/opt/google/chrome/chrome --type=renderer --x=1".to_string()]),
+            Some("/opt/google/chrome/chrome".to_string())
+        );
+        // An interpreter with inline code: the interpreter, never the code.
+        assert_eq!(
+            command_path(&words("/opt/h/.venv/bin/python -P -c import_secret")),
+            Some("/opt/h/.venv/bin/python".to_string())
+        );
         assert_eq!(command_path(&words("postgres: 15/main: checkpointer")), None);
         assert_eq!(command_path(&words("node --db postgres://u:p@h/db")), None);
     }

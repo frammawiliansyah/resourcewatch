@@ -81,6 +81,7 @@ impl Collector {
                 .with_cpu()
                 .with_memory()
                 .with_cmd(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet)
                 .without_tasks(),
         );
         self.disks.refresh(false);
